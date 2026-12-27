@@ -1,8 +1,28 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Built-in server config. Set TURBOFEX_BUILTIN_CONF as a project secret
+// (the text of phone.conf, or its base64). It is never written to source.
+fun builtinConf(): String {
+    val raw = System.getenv("TURBOFEX_BUILTIN_CONF")?.trim().orEmpty()
+    if (raw.isEmpty()) return ""
+    if (raw.contains("PrivateKey", ignoreCase = true)) return raw
+    return try {
+        String(Base64.getMimeDecoder().decode(raw), Charsets.UTF_8).trim()
+    } catch (e: Exception) {
+        ""
+    }
+}
+
+fun kotlinString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "\\n") + "\""
+
+val builtinConfig = builtinConf()
 
 android {
     namespace = "com.turbofex.vpn"
@@ -12,8 +32,9 @@ android {
         applicationId = "com.turbofex.vpn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        buildConfigField("String", "BUILTIN_CONF", kotlinString(builtinConfig))
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -46,6 +67,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -73,4 +95,14 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.wireguard.android:tunnel:1.0.20260102")
+}
+
+tasks.matching { it.name.contains("Release") }.configureEach {
+    doFirst {
+        if (builtinConfig.isEmpty()) {
+            logger.lifecycle("TURBOFEX_BUILTIN_CONF is not set: building without a built-in server.")
+        } else {
+            logger.lifecycle("TURBOFEX_BUILTIN_CONF is set: building with the built-in server.")
+        }
+    }
 }

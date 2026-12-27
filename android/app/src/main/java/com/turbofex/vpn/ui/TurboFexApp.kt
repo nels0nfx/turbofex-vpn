@@ -34,9 +34,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
@@ -58,6 +62,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,12 +79,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.turbofex.vpn.BuildConfig
+import com.turbofex.vpn.BuiltinServers
 import com.turbofex.vpn.Profile
 import com.turbofex.vpn.VpnController
 import com.turbofex.vpn.VpnPhase
@@ -141,7 +150,7 @@ fun TurboFexApp(viewModel: VpnViewModel, onNeedConsent: (Intent) -> Unit) {
                         onOpenServers = { tab = 1 }
                     )
                     1 -> ServersScreen(state = state, controller = controller)
-                    else -> SettingsScreen(state = state)
+                    else -> SettingsScreen(state = state, controller = controller)
                 }
             }
         }
@@ -176,7 +185,15 @@ private fun navColors() = NavigationBarItemDefaults.colors(
 @Composable
 private fun DashboardScreen(state: VpnUiState, onToggle: () -> Unit, onOpenServers: () -> Unit) {
     val profile = state.selectedProfile
+    val location = BuiltinServers.find(profile?.id)
     val endpoint = remember(profile?.conf) { endpointOf(profile) }
+    val title = location?.city ?: profile?.name ?: "No server yet"
+    val subtitle = when {
+        location != null && endpoint != null -> "${location.country} • $endpoint"
+        location != null -> location.country
+        endpoint != null -> endpoint
+        else -> "Tap to pick a location"
+    }
 
     Column(
         modifier = Modifier
@@ -203,7 +220,11 @@ private fun DashboardScreen(state: VpnUiState, onToggle: () -> Unit, onOpenServe
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("TurboFex VPN", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text("Private WireGuard tunnel", color = TextMuted, fontSize = 12.sp)
+                Text(
+                    if (state.settings.adBlock) "Ad blocking on • WireGuard" else "Private WireGuard tunnel",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
             }
         }
 
@@ -223,7 +244,7 @@ private fun DashboardScreen(state: VpnUiState, onToggle: () -> Unit, onOpenServe
         Text(
             text = when (state.phase) {
                 VpnPhase.CONNECTED -> "Connected  ${formatDuration(timer)}"
-                VpnPhase.CONNECTING -> "Connecting to ${profile?.name ?: "server"}..."
+                VpnPhase.CONNECTING -> "Connecting to $title..."
                 VpnPhase.DISCONNECTING -> "Disconnecting..."
                 VpnPhase.DISCONNECTED -> "Tap the button to connect"
             },
@@ -253,20 +274,24 @@ private fun DashboardScreen(state: VpnUiState, onToggle: () -> Unit, onOpenServe
                         .background(TurboCyan.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Public, contentDescription = null, tint = TurboCyan, modifier = Modifier.size(24.dp))
+                    if (location != null) {
+                        Text(flagOf(location.countryCode), fontSize = 22.sp)
+                    } else {
+                        Icon(Icons.Rounded.Public, contentDescription = null, tint = TurboCyan, modifier = Modifier.size(24.dp))
+                    }
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("SERVER", color = TextMuted, fontSize = 11.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
+                    Text("LOCATION", color = TextMuted, fontSize = 11.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = profile?.name ?: "No server yet",
+                        text = title,
                         color = TextMain,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = endpoint ?: "Tap to add a server profile",
+                        text = subtitle,
                         color = TextMuted,
                         fontSize = 13.sp
                     )
@@ -291,7 +316,7 @@ private fun DashboardScreen(state: VpnUiState, onToggle: () -> Unit, onOpenServe
         Text(
             text = when {
                 state.phase == VpnPhase.CONNECTED -> "All traffic from this phone goes through your TurboFex server."
-                profile == null -> "Add your WireGuard config file to get started."
+                profile == null -> "No server yet. Open Servers to pick a location."
                 else -> "Your phone is not protected. Tap the power button to connect."
             },
             color = TextMuted,
@@ -429,18 +454,114 @@ private fun ServersScreen(state: VpnUiState, controller: VpnController) {
     ) {
         Spacer(Modifier.height(18.dp))
         Text("Servers", color = TextMain, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("Your WireGuard profiles. Pick one to connect.", color = TextMuted, fontSize = 13.sp)
+        Text("Pick a location. The app already has your TurboFex server.", color = TextMuted, fontSize = 13.sp)
         Spacer(Modifier.height(16.dp))
+
+        val builtinLocations = BuiltinServers.all
+        if (builtinLocations.isEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardBg.copy(alpha = 0.85f)),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Rounded.Public, contentDescription = null, tint = TurboCyan, modifier = Modifier.size(38.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("No built-in location in this build", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Import or paste a WireGuard config below to add a server.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        } else {
+            Text("LOCATIONS", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+            Spacer(Modifier.height(8.dp))
+            builtinLocations.groupBy { it.countryCode }.forEach { (code, locations) ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardBg.copy(alpha = 0.9f)),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(flagOf(code), fontSize = 24.sp)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(locations.first().country, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (locations.size == 1) "1 city" else "${locations.size} cities",
+                                    color = TextMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        locations.forEach { loc ->
+                            val profile = state.profiles.firstOrNull { it.id == loc.id }
+                            if (profile != null) {
+                                val selected = profile.id == state.selectedId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) TurboCyan.copy(alpha = 0.12f) else Color.Transparent)
+                                        .clickable { controller.selectProfile(profile.id) }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = if (selected) TurboCyan else TextMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(loc.city, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            endpointOf(profile) ?: "Your TurboFex server",
+                                            color = TextMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (selected) {
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = TurboCyan, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        Text("YOUR OWN SERVERS", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        Spacer(Modifier.height(4.dp))
+        Text("Optional. Add another WireGuard server with a file or pasted text.", color = TextMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Button(
+            OutlinedButton(
                 onClick = { filePicker.launch(arrayOf("*/*")) },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = TurboCyan, contentColor = Color(0xFF04202B))
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TurboCyan),
+                border = BorderStroke(1.dp, TurboCyan.copy(alpha = 0.5f))
             ) {
                 Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -459,35 +580,9 @@ private fun ServersScreen(state: VpnUiState, controller: VpnController) {
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
 
-        if (state.profiles.isEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardBg.copy(alpha = 0.85f)),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = TurboCyan, modifier = Modifier.size(42.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text("No server profiles yet", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Import your TurboFex .conf file, or paste the text of a WireGuard config.",
-                        color = TextMuted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
-
-        state.profiles.forEach { profile ->
+        state.profiles.filter { !it.builtin }.forEach { profile ->
             val selected = profile.id == state.selectedId
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardBg.copy(alpha = if (selected) 0.95f else 0.7f)),
@@ -618,9 +713,14 @@ private fun dialogFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun SettingsScreen(state: VpnUiState) {
+private fun SettingsScreen(state: VpnUiState, controller: VpnController) {
     val context = LocalContext.current
     val profile = state.selectedProfile
+    val location = BuiltinServers.find(profile?.id)
+    val openVpnSettings = {
+        runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
+        Unit
+    }
 
     Column(
         modifier = Modifier
@@ -632,21 +732,48 @@ private fun SettingsScreen(state: VpnUiState) {
         Text("Settings", color = TextMain, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
 
-        InfoCard("App", "TurboFex VPN", "Version 1.0.0")
+        Text("FEATURES", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        Spacer(Modifier.height(8.dp))
+
+        ToggleCard(
+            icon = Icons.Rounded.Block,
+            title = "Ad blocking",
+            subtitle = "Block ads and trackers with AdGuard DNS.",
+            checked = state.settings.adBlock,
+            onCheckedChange = { controller.setAdBlock(it) }
+        )
         Spacer(Modifier.height(10.dp))
+        ToggleCard(
+            icon = Icons.Rounded.Bolt,
+            title = "Auto-connect",
+            subtitle = "Connect when the app opens.",
+            checked = state.settings.autoConnect,
+            onCheckedChange = { controller.setAutoConnect(it) }
+        )
+        Spacer(Modifier.height(10.dp))
+        ActionCard(
+            icon = Icons.Rounded.Lock,
+            title = "Kill switch",
+            subtitle = "Open Android VPN settings and turn on Always-on VPN. Android then blocks traffic when TurboFex is off.",
+            onClick = openVpnSettings
+        )
+
+        Spacer(Modifier.height(18.dp))
+        Text("CONNECTION", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        Spacer(Modifier.height(8.dp))
         InfoCard("Protocol", "WireGuard", "Fast, modern, open-source VPN tunnel")
         Spacer(Modifier.height(10.dp))
         InfoCard(
             "Server",
-            profile?.name ?: "None selected",
-            endpointOf(profile) ?: "Add a server profile on the Servers tab"
+            location?.let { "${it.city}, ${it.country}" } ?: profile?.name ?: "None selected",
+            endpointOf(profile) ?: "Pick a location on the Servers tab"
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
+        InfoCard("App", "TurboFex VPN", "Version ${BuildConfig.VERSION_NAME}")
 
+        Spacer(Modifier.height(16.dp))
         Button(
-            onClick = {
-                runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
-            },
+            onClick = openVpnSettings,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = TurboCyan.copy(alpha = 0.16f), contentColor = TurboCyan)
@@ -656,11 +783,81 @@ private fun SettingsScreen(state: VpnUiState) {
 
         Spacer(Modifier.height(16.dp))
         Text(
-            "TurboFex VPN sends all your phone traffic through your own WireGuard server. Your private key stays on this phone.",
+            "TurboFex VPN sends all your phone traffic through your TurboFex server. Your key stays on this phone.",
             color = TextMuted,
             fontSize = 12.sp
         )
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun ToggleCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardBg.copy(alpha = 0.8f)),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = TurboCyan, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = TextMuted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color(0xFF04202B),
+                    checkedTrackColor = TurboCyan,
+                    uncheckedThumbColor = TextMuted,
+                    uncheckedTrackColor = CardBg,
+                    uncheckedBorderColor = TextMuted.copy(alpha = 0.5f)
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardBg.copy(alpha = 0.8f)),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = TurboCyan, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = TextMuted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("Open", color = TurboCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -678,6 +875,14 @@ private fun InfoCard(label: String, title: String, subtitle: String) {
             Text(subtitle, color = TextMuted, fontSize = 13.sp)
         }
     }
+}
+
+private fun flagOf(countryCode: String): String {
+    val code = countryCode.uppercase(Locale.US)
+    if (code.length != 2) return ""
+    return code.map { c ->
+        String(Character.toChars(0x1F1E6 + (c.code - 'A'.code)))
+    }.joinToString("")
 }
 
 private fun endpointOf(profile: Profile?): String? {

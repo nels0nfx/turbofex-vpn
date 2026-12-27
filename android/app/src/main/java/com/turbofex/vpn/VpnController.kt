@@ -25,7 +25,51 @@ import java.io.BufferedReader
 import java.io.StringReader
 import java.util.UUID
 
-data class Profile(val id: String, val name: String, val conf: String)
+data class Profile(
+    val id: String,
+    val name: String,
+    val conf: String,
+    val builtin: Boolean = false
+)
+
+data class BuiltinLocation(
+    val id: String,
+    val country: String,
+    val countryCode: String,
+    val city: String,
+    val conf: String
+)
+
+/**
+ * Servers that are inside the app. No config file is needed for these.
+ * The config text comes from the TURBOFEX_BUILTIN_CONF build secret, so it
+ * is never stored in the public source code.
+ */
+object BuiltinServers {
+    val all: List<BuiltinLocation> by lazy {
+        val conf = BuildConfig.BUILTIN_CONF.trim()
+        if (conf.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                BuiltinLocation(
+                    id = "builtin-za-jnb",
+                    country = "South Africa",
+                    countryCode = "ZA",
+                    city = "Johannesburg",
+                    conf = conf
+                )
+            )
+        }
+    }
+
+    fun find(id: String?): BuiltinLocation? = all.firstOrNull { it.id == id }
+}
+
+data class AppSettings(
+    val adBlock: Boolean = true,
+    val autoConnect: Boolean = false
+)
 
 enum class VpnPhase { DISCONNECTED, CONNECTING, CONNECTED, DISCONNECTING }
 
@@ -36,7 +80,8 @@ data class VpnUiState(
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
     val connectedAt: Long? = null,
-    val error: String? = null
+    val error: String? = null,
+    val settings: AppSettings = AppSettings()
 ) {
     val selectedProfile: Profile?
         get() = profiles.firstOrNull { it.id == selectedId }
@@ -65,7 +110,7 @@ class VpnController(context: Context) {
     }
 
     private fun loadProfiles() {
-        val profiles = mutableListOf<Profile>()
+        val stored = mutableListOf<Profile>()
         val raw = prefs.getString(KEY_PROFILES, null)
         if (raw != null) {
             try {
@@ -76,21 +121,45 @@ class VpnController(context: Context) {
                     val name = obj.optString("name")
                     val conf = obj.optString("conf")
                     if (id.isNotEmpty() && name.isNotEmpty() && conf.isNotEmpty()) {
-                        profiles.add(Profile(id, name, conf))
+                        stored.add(Profile(id, name, conf, obj.optBoolean("builtin", false)))
                     }
                 }
             } catch (_: Exception) {
             }
         }
-        val selected = prefs.getString(KEY_SELECTED, null)?.takeIf { id -> profiles.any { it.id == id } }
+
+        val builtinIds = BuiltinServers.all.map { it.id }.toSet()
+        val custom = stored.filter { !it.builtin && it.id !in builtinIds }
+        val builtinProfiles = BuiltinServers.all.map {
+            Profile(it.id, "${it.city}, ${it.country}", it.conf, builtin = true)
+        }
+        val profiles = builtinProfiles + custom
+
+        val savedSelected = prefs.getString(KEY_SELECTED, null)
+        val selected = profiles.firstOrNull { it.id == savedSelected }?.id
             ?: profiles.firstOrNull()?.id
-        _state.update { it.copy(profiles = profiles, selectedId = selected) }
+
+        saveProfiles(profiles, selected)
+        _state.update {
+            it.copy(profiles = profiles, selectedId = selected, settings = loadSettings())
+        }
     }
+
+    private fun loadSettings(): AppSettings = AppSettings(
+        adBlock = prefs.getBoolean(KEY_AD_BLOCK, true),
+        autoConnect = prefs.getBoolean(KEY_AUTO_CONNECT, false)
+    )
 
     private fun saveProfiles(profiles: List<Profile>, selectedId: String?) {
         val array = JSONArray()
         profiles.forEach { p ->
-            array.put(JSONObject().put("id", p.id).put("name", p.name).put("conf", p.conf))
+            array.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("conf", p.conf)
+                    .put("builtin", p.builtin)
+            )
         }
         prefs.edit()
             .putString(KEY_PROFILES, array.toString())
@@ -144,7 +213,7 @@ class VpnController(context: Context) {
                 stopTunnel()
             }
             val current = _state.value
-            val updated = current.profiles.filterNot { it.id == id }
+            val updated = current.profiles.filterNot { it.id == id || it.builtin }
             val selected = if (current.selectedId == id) updated.firstOrNull()?.id else current.selectedId
             saveProfiles(updated, selected)
             _state.update { it.copy(profiles = updated, selectedId = selected) }
@@ -164,6 +233,32 @@ class VpnController(context: Context) {
         }
     }
 
+    fun setAdBlock(enabled: Boolean) {
+        if (_state.value.settings.adBlock == enabled) return
+        prefs.edit().putBoolean(KEY_AD_BLOCK, enabled).apply()
+        _state.update { it.copy(settings = it.settings.copy(adBlock = enabled)) }
+        scope.launch {
+            if (_state.value.phase == VpnPhase.CONNECTED) {
+                val profile = _state.value.selectedProfile
+                stopTunnel()
+                if (profile != null) startTunnel(profile)
+            }
+        }
+    }
+
+    fun setAutoConnect(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CONNECT, enabled).apply()
+        _state.update { it.copy(settings = it.settings.copy(autoConnect = enabled)) }
+    }
+
+    fun autoConnect(onNeedConsent: (Intent) -> Unit) {
+        val current = _state.value
+        if (!current.settings.autoConnect) return
+        if (current.phase != VpnPhase.DISCONNECTED) return
+        if (current.selectedProfile == null) return
+        toggle(onNeedConsent)
+    }
+
     fun toggle(onNeedConsent: (Intent) -> Unit) {
         when (_state.value.phase) {
             VpnPhase.CONNECTED -> disconnect()
@@ -171,7 +266,7 @@ class VpnController(context: Context) {
             VpnPhase.DISCONNECTED -> {
                 val profile = _state.value.selectedProfile
                 if (profile == null) {
-                    showError("Add a server profile first.")
+                    showError("No server yet. Open Servers to pick a location.")
                     return
                 }
                 val consent = VpnService.prepare(appContext)
@@ -200,8 +295,9 @@ class VpnController(context: Context) {
         _state.update { it.copy(phase = VpnPhase.CONNECTING, error = null) }
         scope.launch {
             try {
+                val confText = applyAdBlock(profile.conf, _state.value.settings.adBlock)
                 val config = withContext(Dispatchers.IO) {
-                    Config.parse(BufferedReader(StringReader(profile.conf)))
+                    Config.parse(BufferedReader(StringReader(confText)))
                 }
                 val tunnel = ProfileTunnel(TUNNEL_NAME)
                 withContext(Dispatchers.IO) { backend.setState(tunnel, Tunnel.State.UP, config) }
@@ -228,6 +324,28 @@ class VpnController(context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * When ad blocking is on, point DNS at AdGuard DNS. That resolver drops
+     * known ad and tracker domains for every app on the phone.
+     */
+    private fun applyAdBlock(conf: String, enabled: Boolean): String {
+        if (!enabled) return conf
+        val lines = conf.lines().toMutableList()
+        val dnsLine = "DNS = $ADGUARD_DNS_1, $ADGUARD_DNS_2"
+        val index = lines.indexOfFirst { line ->
+            val trimmed = line.trim()
+            trimmed.startsWith("DNS", ignoreCase = true) && trimmed.contains("=")
+        }
+        if (index >= 0) {
+            lines[index] = dnsLine
+        } else {
+            val iface = lines.indexOfFirst { it.trim().equals("[Interface]", ignoreCase = true) }
+            if (iface < 0) return conf
+            lines.add(iface + 1, dnsLine)
+        }
+        return lines.joinToString("\n")
     }
 
     fun disconnect() {
@@ -289,6 +407,10 @@ class VpnController(context: Context) {
     companion object {
         private const val KEY_PROFILES = "profiles"
         private const val KEY_SELECTED = "selected"
+        private const val KEY_AD_BLOCK = "ad_block"
+        private const val KEY_AUTO_CONNECT = "auto_connect"
         private const val TUNNEL_NAME = "turbofex"
+        private const val ADGUARD_DNS_1 = "94.140.14.14"
+        private const val ADGUARD_DNS_2 = "94.140.15.15"
     }
 }

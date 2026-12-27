@@ -61,6 +61,8 @@ workflows:
     max_build_duration: 60
     environment:
       java: 17
+      # Add TURBOFEX_BUILTIN_CONF as a secret env var in Codemagic to bake in
+      # the built-in server. Without it the APK has no built-in location.
     scripts:
       - name: Build release APK
         script: |
@@ -73,7 +75,7 @@ workflows:
         script: |
           set -e
           mkdir -p build-artifacts
-          cp android/app/build/outputs/apk/release/app-release.apk build-artifacts/TurboFex-1.0.0.apk
+          cp android/app/build/outputs/apk/release/app-release.apk build-artifacts/TurboFex-1.1.0.apk
           ls -la build-artifacts
     artifacts:
       - build-artifacts/*.apk

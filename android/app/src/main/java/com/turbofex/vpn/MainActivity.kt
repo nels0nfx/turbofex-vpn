@@ -38,5 +38,9 @@ class MainActivity : ComponentActivity() {
                 TurboFexApp(viewModel) { intent -> consentLauncher.launch(intent) }
             }
         }
+
+        window.decorView.post {
+            viewModel.controller.autoConnect { intent -> consentLauncher.launch(intent) }
+        }
     }
 }
