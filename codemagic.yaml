@@ -54,3 +54,26 @@ workflows:
           unzip -l TurboFex-unsigned.ipa | head -n 20
     artifacts:
       - TurboFex-unsigned.ipa
+
+  android-apk:
+    name: TurboFex VPN Android (APK)
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      java: 17
+    scripts:
+      - name: Build release APK
+        script: |
+          set -e
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Copy APK
+        script: |
+          set -e
+          mkdir -p build-artifacts
+          cp android/app/build/outputs/apk/release/app-release.apk build-artifacts/TurboFex-1.0.0.apk
+          ls -la build-artifacts
+    artifacts:
+      - build-artifacts/*.apk
