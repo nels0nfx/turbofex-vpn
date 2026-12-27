@@ -1,0 +1,10 @@
+// TurboFex VPN developer config
+// No Apple team is needed for unsigned builds (Codemagic / ESign).
+// Add your Team ID here only if you build a signed version.
+
+DEVELOPMENT_TEAM =
+
+// Bundle identifiers. For a signed build, create these App IDs at
+// developer.apple.com with the Network Extensions capability enabled.
+APP_ID_IOS = com.turbofex.vpn
+APP_ID_MACOS = com.turbofex.vpn.mac

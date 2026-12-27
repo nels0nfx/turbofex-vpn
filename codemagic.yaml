@@ -1,0 +1,56 @@
+# TurboFex VPN - iOS unsigned IPA build for ESign
+# Runs on Codemagic's cloud Mac (free tier). No Apple account needed.
+# Start it by hand from the Codemagic dashboard.
+
+workflows:
+  ios-unsigned:
+    name: TurboFex VPN iOS (unsigned IPA)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install Go 1.20 toolchain
+        script: |
+          set -e
+          GO_DIR="$HOME/go-toolchain"
+          if [ ! -x "$GO_DIR/bin/go" ]; then
+            curl -fsSL -o "$CM_BUILD_DIR/go.tar.gz" "https://go.dev/dl/go1.20.14.darwin-arm64.tar.gz"
+            mkdir -p "$GO_DIR"
+            tar -C "$GO_DIR" --strip-components=1 -xzf "$CM_BUILD_DIR/go.tar.gz"
+            rm -f "$CM_BUILD_DIR/go.tar.gz"
+          fi
+          "$GO_DIR/bin/go" version
+
+      - name: Build app without code signing
+        script: |
+          set -e
+          export PATH="$HOME/go-toolchain/bin:$PATH"
+          go version
+          xcodebuild \
+            -project WireGuard.xcodeproj \
+            -target WireGuardiOS \
+            -configuration Release \
+            -sdk iphoneos \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        script: |
+          set -e
+          APP=$(find build -type d -name "WireGuard.app" | head -n 1)
+          if [ -z "$APP" ]; then
+            echo "WireGuard.app was not found in build/"
+            exit 1
+          fi
+          echo "APP=$APP"
+          rm -rf Payload TurboFex-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry TurboFex-unsigned.ipa Payload
+          unzip -l TurboFex-unsigned.ipa | head -n 20
+    artifacts:
+      - TurboFex-unsigned.ipa
