@@ -44,26 +44,106 @@ data class BuiltinLocation(
  * Servers that are inside the app. No config file is needed for these.
  * The config text comes from the TURBOFEX_BUILTIN_CONF build secret, so it
  * is never stored in the public source code.
+ *
+ * The secret can hold one server or many:
+ *  1. One WireGuard config (default: Johannesburg, South Africa).
+ *  2. A JSON list: [{"city":"London","country":"United Kingdom",
+ *     "countryCode":"GB","conf":"[Interface]..."}, ...]
+ *  3. Configs one after the other, each with a header line:
+ *     ### City, Country, CC
  */
 object BuiltinServers {
-    val all: List<BuiltinLocation> by lazy {
-        val conf = BuildConfig.BUILTIN_CONF.trim()
-        if (conf.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(
-                BuiltinLocation(
-                    id = "builtin-za-jnb",
-                    country = "South Africa",
-                    countryCode = "ZA",
-                    city = "Johannesburg",
-                    conf = conf
-                )
-            )
-        }
-    }
+    val all: List<BuiltinLocation> by lazy { parse(BuildConfig.BUILTIN_CONF) }
 
     fun find(id: String?): BuiltinLocation? = all.firstOrNull { it.id == id }
+
+    private fun parse(rawConf: String): List<BuiltinLocation> {
+        val raw = rawConf.trim()
+        if (raw.isEmpty()) return emptyList()
+
+        if (raw.startsWith("[")) {
+            val fromJson = parseJson(raw)
+            if (fromJson.isNotEmpty()) return fromJson
+        }
+
+        val fromBlocks = parseBlocks(raw)
+        if (fromBlocks.isNotEmpty()) return fromBlocks
+
+        return listOf(
+            BuiltinLocation(
+                id = "builtin-za-jnb",
+                country = "South Africa",
+                countryCode = "ZA",
+                city = "Johannesburg",
+                conf = raw
+            )
+        )
+    }
+
+    private fun parseJson(raw: String): List<BuiltinLocation> {
+        val out = mutableListOf<BuiltinLocation>()
+        try {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val conf = obj.optString("conf").trim()
+                val city = obj.optString("city").trim()
+                val code = obj.optString("countryCode").trim().uppercase()
+                val country = obj.optString("country").trim().ifEmpty { code }
+                if (conf.isEmpty() || city.isEmpty()) continue
+                val id = obj.optString("id").trim().ifEmpty { idOf(code, city) }
+                out.add(BuiltinLocation(id, country, code, city, conf))
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    private fun parseBlocks(raw: String): List<BuiltinLocation> {
+        val out = mutableListOf<BuiltinLocation>()
+        var header: String? = null
+        val confLines = mutableListOf<String>()
+
+        fun flush() {
+            val h = header ?: return
+            val conf = confLines.joinToString("\n").trim()
+            confLines.clear()
+            if (conf.isEmpty()) return
+            val parts = h.split('|', ',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return
+            val city = parts[0]
+            var code = ""
+            var country = ""
+            for (part in parts.drop(1)) {
+                if (code.isEmpty() && part.length == 2 && part.all { it.isLetter() } && part == part.uppercase()) {
+                    code = part
+                } else if (country.isEmpty()) {
+                    country = part
+                }
+            }
+            if (country.isEmpty()) country = code
+            out.add(BuiltinLocation(idOf(code, city), country, code, city, conf))
+        }
+
+        for (line in raw.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("###")) {
+                flush()
+                header = trimmed.removePrefix("###").trim()
+            } else if (header != null) {
+                confLines.add(line)
+            }
+        }
+        flush()
+        return out
+    }
+
+    private fun idOf(countryCode: String, city: String): String {
+        val slug = city.lowercase().map { if (it.isLetterOrDigit()) it else '-' }.joinToString("")
+            .replace(Regex("-+"), "-").trim('-')
+        val prefix = countryCode.lowercase().ifEmpty { "xx" }
+        return "builtin-$prefix-$slug"
+    }
 }
 
 data class AppSettings(
